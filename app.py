@@ -1,6 +1,8 @@
+from dotenv import load_dotenv
+load_dotenv()
+
 from flask import Flask, send_from_directory
 from flask_cors import CORS
-
 from routes.incidents import incidents_bp
 from routes.responders import responders_bp
 from routes.users import users_bp

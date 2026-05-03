@@ -1029,8 +1029,8 @@
       <div class="stat-row" id="report-stats"></div>
       <div class="analytics-grid" id="analytics-grid"></div>
       <div class="export-row">
-        <button class="export-btn" onclick="showToast('PDF report generated','green')">Export PDF</button>
-        <button class="export-btn" onclick="showToast('CSV exported','green')">Export CSV</button>
+        <button class="export-btn" onclick="exportPDF()">Export PDF</button>
+        <button class="export-btn" onclick="exportCSV()">Export CSV</button>
       </div>
     </div>
 
@@ -1476,6 +1476,52 @@
       <div class="chart-title">Zone Activity</div>
       ${zoneRows}
     </div>`;
+
+    }
+
+    // ── Exports ───────────────────────────────────────────────────────────────
+
+    const JWT_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJVMDAzIiwibmFtZSI6Ik5vbXNhIER1YmUiLCJyb2xlIjoiYWRtaW4iLCJ6b25lIjoiWm9uZSBBIn0.jWhAFzNiymtB9pP76t7TTOZIp08Mnq8s4HpgtD-kZgc";
+    const CURRENT_MONTH = new Date().toISOString().slice(0, 7); // e.g. "2026-05"
+
+    async function exportPDF() {
+      showToast('Generating PDF report…', 'green');
+      try {
+        const res = await fetch(`/api/v1/reports/export?format=pdf&month=${CURRENT_MONTH}`, {
+          headers: { "Authorization": `Bearer ${JWT_TOKEN}` }
+        });
+        if (!res.ok) throw new Error("Failed");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `rapidguard_report_${CURRENT_MONTH}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('PDF downloaded!', 'green');
+      } catch (e) {
+        showToast('PDF export failed', 'red');
+      }
+    }
+
+    async function exportCSV() {
+      showToast('Generating CSV…', 'green');
+      try {
+        const res = await fetch(`/api/v1/reports/export?format=csv&month=${CURRENT_MONTH}`, {
+          headers: { "Authorization": `Bearer ${JWT_TOKEN}` }
+        });
+        if (!res.ok) throw new Error("Failed");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `rapidguard_incidents_${CURRENT_MONTH}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('CSV downloaded!', 'green');
+      } catch (e) {
+        showToast('CSV export failed', 'red');
+      }
     }
 
     // ── Init ──────────────────────────────────────────────────────────────────
