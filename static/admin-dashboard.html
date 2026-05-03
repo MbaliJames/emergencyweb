@@ -890,7 +890,33 @@
     .tab-panel.active {
       display: block;
     }
+
+    /* ── Live Map (Leaflet) overrides ───────────────────────────────── */
+    #leaflet-map { width: 100%; height: 520px; border-radius: 12px; }
+    .live-map-wrap { position: relative; }
+    .live-map-controls { position: absolute; top: 12px; right: 12px; z-index: 1000; display: flex; flex-direction: column; gap: 6px; }
+    .live-map-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text2); padding: 6px 12px; border-radius: 8px; font-size: 10px; cursor: pointer; font-family: 'DM Mono', monospace; letter-spacing: 1px; text-transform: uppercase; transition: all 0.15s; }
+    .live-map-btn:hover, .live-map-btn.active { border-color: var(--green); color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); }
+    .map-status-bar { display: flex; align-items: center; gap: 8px; padding: 10px 0 6px; font-size: 11px; font-family: 'DM Mono', monospace; color: var(--muted); letter-spacing: 1px; }
+    .map-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+    .map-status-dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .live-users-strip { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .live-user-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 4px 12px; font-size: 11px; font-family: 'DM Mono', monospace; color: var(--text2); cursor: pointer; transition: all 0.15s; display: flex; align-items: center; gap: 6px; }
+    .live-user-chip:hover { border-color: var(--green); color: var(--green); }
+    .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .leaflet-popup-content-wrapper { background: var(--surface) !important; border: 1px solid var(--border) !important; color: var(--text1) !important; border-radius: 10px !important; }
+    .leaflet-popup-tip { background: var(--surface) !important; }
+    .leaflet-popup-content { font-family: 'DM Mono', monospace !important; font-size: 12px !important; }
+    .custom-marker { background: #30d158; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 12px #30d158; }
+    .sos-marker { background: #ff3b30; width: 18px; height: 18px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 14px #ff3b30; animation: pulse-sos 1s infinite; }
+    @keyframes pulse-sos { 0% { box-shadow: 0 0 0 0 #ff3b3099; } 100% { box-shadow: 0 0 0 14px transparent; } }
   </style>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <!-- Socket.IO -->
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 
 <body>
@@ -977,8 +1003,21 @@
     <!-- MAP TAB -->
     <div class="tab-panel" id="tab-map">
       <div class="stat-row" id="map-stats"></div>
-      <div class="map-container" id="map-container"></div>
-      <div class="map-legend" id="map-legend"></div>
+      <div class="map-status-bar">
+        <div class="map-status-dot" id="mapStatusDot"></div>
+        <span id="mapStatusText">CONNECTING TO LIVE FEED</span>
+        <span style="margin-left:auto;font-size:10px" id="mapOnlineCount">0 ONLINE</span>
+      </div>
+      <div class="live-users-strip" id="liveUsersStrip"></div>
+      <div class="live-map-wrap">
+        <div id="leaflet-map"></div>
+        <div class="live-map-controls">
+          <button class="live-map-btn active" id="lmBtnStreet" onclick="lmSetLayer('street')">🗺 Street</button>
+          <button class="live-map-btn" id="lmBtnSatellite" onclick="lmSetLayer('satellite')">🛰 Satellite</button>
+          <button class="live-map-btn" id="lmBtnTopo" onclick="lmSetLayer('topo')">⛰ Topo</button>
+          <button class="live-map-btn" onclick="lmFitAll()">⊡ Fit All</button>
+        </div>
+      </div>
     </div>
 
     <!-- RESPONDERS TAB -->
@@ -1307,7 +1346,59 @@
       if (e.target === document.getElementById('modal')) hideModal();
     }
 
-    // ── Map ───────────────────────────────────────────────────────────────────
+    // ── Live Map (Leaflet + Socket.IO) ────────────────────────────────────────
+
+    const LIVE_SERVER = 'http://localhost:5000';
+
+    let lmLocations = [];
+    let lmIncidents = [];
+    let lmMarkers = {};
+    let lmIncidentMarkers = {};
+    let lmMap = null;
+    let lmLayers = null;
+    let lmSocket = null;
+    let lmInitialized = false;
+
+    function initLiveMap() {
+      if (lmInitialized) return;
+      lmInitialized = true;
+
+      lmMap = L.map('leaflet-map', { center: [-29.8587, 31.0218], zoom: 13, zoomControl: true });
+
+      lmLayers = {
+        street: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }),
+        satellite: L.layerGroup([
+          L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: '© Esri', maxZoom: 19 }),
+          L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { attribution: '© Esri Labels', maxZoom: 19, pane: 'overlayPane' })
+        ]),
+        topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { attribution: '© OpenTopoMap', maxZoom: 17 })
+      };
+      lmLayers.street.addTo(lmMap);
+
+      // Connect Socket.IO
+      lmSocket = io(LIVE_SERVER, { transports: ['websocket'] });
+
+      lmSocket.on('connect', () => {
+        document.getElementById('mapStatusDot').classList.add('live');
+        document.getElementById('mapStatusText').textContent = 'LIVE · CONNECTED';
+      });
+      lmSocket.on('disconnect', () => {
+        document.getElementById('mapStatusDot').classList.remove('live');
+        document.getElementById('mapStatusText').textContent = 'DISCONNECTED';
+      });
+      lmSocket.on('locations_update', (data) => { lmLocations = data; lmUpdateMapMarkers(); lmRenderUsersStrip(); });
+      lmSocket.on('new_incident', (inc) => { lmIncidents.unshift(inc); lmAddIncidentMarker(inc); });
+      lmSocket.on('incident_updated', (updated) => {
+        lmIncidents = lmIncidents.map(i => i.id === updated.id ? updated : i);
+        if (updated.status === 'resolved' && lmIncidentMarkers[updated.id]) {
+          lmMap.removeLayer(lmIncidentMarkers[updated.id]);
+          delete lmIncidentMarkers[updated.id];
+        }
+      });
+      lmSocket.on('incidents_update', (data) => { lmIncidents = data; });
+
+      setTimeout(() => lmMap.invalidateSize(), 100);
+    }
 
     function renderMap() {
       const openCount = incidents.filter(i => i.status !== 'closed').length;
@@ -1315,50 +1406,60 @@
         statCard('Active Zones', '4', 'All monitored', 'var(--blue)') +
         statCard('Live Incidents', openCount, 'On map', 'var(--red)') +
         statCard('Responders On Field', responders.filter(r => r.status !== 'offline').length, 'Tracked', 'var(--green)');
+      initLiveMap();
+    }
 
-      const pinPositions = [
-        { left: '25%', top: '28%' }, { left: '68%', top: '22%' },
-        { left: '22%', top: '68%' }, { left: '72%', top: '70%' },
-        { left: '48%', top: '45%' },
-      ];
+    function lmSetLayer(name) {
+      Object.values(lmLayers).forEach(l => lmMap.removeLayer(l));
+      lmLayers[name].addTo(lmMap);
+      document.querySelectorAll('.live-map-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('lmBtn' + name.charAt(0).toUpperCase() + name.slice(1)).classList.add('active');
+    }
 
-      const gridLines = [...Array(10)].map((_, i) =>
-        `<line x1="0" y1="${i * 10}%" x2="100%" y2="${i * 10}%" stroke="#0a84ff" stroke-width="0.5"/>` +
-        `<line x1="${i * 10}%" y1="0" x2="${i * 10}%" y2="100%" stroke="#0a84ff" stroke-width="0.5"/>`
+    function lmFitAll() {
+      const lls = lmLocations.filter(u => u.lat && u.lng).map(u => [u.lat, u.lng]);
+      if (lls.length > 0) lmMap.fitBounds(lls, { padding: [40, 40], maxZoom: 16 });
+    }
+
+    const lmUserIcon = L.divIcon({ className: '', html: '<div class="custom-marker"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+    const lmSosIcon  = L.divIcon({ className: '', html: '<div class="sos-marker"></div>',    iconSize: [18, 18], iconAnchor: [9, 9] });
+
+    function lmUpdateMapMarkers() {
+      const activeIds = new Set(lmLocations.map(u => u.user_id));
+      Object.keys(lmMarkers).forEach(id => {
+        if (!activeIds.has(id)) { lmMap.removeLayer(lmMarkers[id]); delete lmMarkers[id]; }
+      });
+      lmLocations.forEach(user => {
+        if (!user.lat || !user.lng) return;
+        const ll = [user.lat, user.lng];
+        const popup = `<b style="color:#30d158">${user.name}</b><br><span style="color:#888">Lat:</span> ${user.lat.toFixed(6)}<br><span style="color:#888">Lng:</span> ${user.lng.toFixed(6)}<br><span style="color:#555">Updated: ${new Date(user.updated_at).toLocaleTimeString()}</span>`;
+        if (lmMarkers[user.user_id]) {
+          lmMarkers[user.user_id].setLatLng(ll);
+          lmMarkers[user.user_id].getPopup().setContent(popup);
+        } else {
+          lmMarkers[user.user_id] = L.marker(ll, { icon: lmUserIcon }).addTo(lmMap).bindPopup(popup);
+        }
+      });
+      document.getElementById('mapOnlineCount').textContent = lmLocations.filter(u => u.lat).length + ' ONLINE';
+    }
+
+    function lmAddIncidentMarker(incident) {
+      if (!incident.lat || !incident.lng) return;
+      lmIncidentMarkers[incident.id] = L.marker([incident.lat, incident.lng], { icon: lmSosIcon })
+        .addTo(lmMap)
+        .bindPopup(`<b style="color:#ff3b30">${incident.type}</b><br>${incident.message || ''}<br><span style="color:#888">Lat:</span> ${incident.lat.toFixed(6)}<br><span style="color:#888">Lng:</span> ${incident.lng.toFixed(6)}<br><span style="color:#555">${new Date(incident.created_at).toLocaleTimeString()}</span>`)
+        .openPopup();
+    }
+
+    function lmRenderUsersStrip() {
+      const strip = document.getElementById('liveUsersStrip');
+      const active = lmLocations.filter(u => u.lat);
+      if (active.length === 0) { strip.innerHTML = '<span style="font-size:11px;color:var(--muted);font-family:\'DM Mono\',monospace">No users broadcasting location</span>'; return; }
+      strip.innerHTML = active.map(u =>
+        `<div class="live-user-chip" onclick="lmMap&&lmMap.flyTo([${u.lat},${u.lng}],17)">
+          <div class="chip-dot"></div>${u.name}
+        </div>`
       ).join('');
-
-      const zones = [
-        { x: '5%', y: '10%', w: '40%', h: '35%', color: '#0a84ff', label: 'ZONE A', lx: '12%', ly: '16%' },
-        { x: '55%', y: '10%', w: '38%', h: '35%', color: '#34c759', label: 'ZONE B', lx: '62%', ly: '16%' },
-        { x: '5%', y: '55%', w: '40%', h: '35%', color: '#ff9f0a', label: 'ZONE C', lx: '12%', ly: '62%' },
-        { x: '55%', y: '55%', w: '38%', h: '35%', color: '#bf5af2', label: 'ZONE D', lx: '62%', ly: '62%' },
-      ];
-
-      const zoneRects = zones.map(z =>
-        `<rect x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" rx="8" fill="${z.color}" opacity="0.08"/>`
-      ).join('');
-
-      const pins = incidents.map((inc, i) => {
-        const pos = pinPositions[i % pinPositions.length];
-        const c = priorityColor(inc.priority);
-        return `<div class="map-pin" style="left:${pos.left};top:${pos.top};background:${c};box-shadow:0 0 12px ${c}88"></div>`;
-      }).join('');
-
-      const zoneLabels = zones.map(z =>
-        `<div class="map-label" style="left:${z.lx};top:${z.ly};color:${z.color}66">${z.label}</div>`
-      ).join('');
-
-      document.getElementById('map-container').innerHTML = `
-    <svg class="map-svg" style="opacity:0.15">${gridLines}</svg>
-    <svg class="map-svg">${zoneRects}</svg>
-    ${zoneLabels}
-    ${pins}
-    <div class="map-footer">DURBAN · LIVE</div>`;
-
-      document.getElementById('map-legend').innerHTML = [5, 4, 3, 2, 1].map(p => {
-        const c = priorityColor(p);
-        return `<div class="legend-item"><span class="legend-dot" style="background:${c};box-shadow:0 0 6px ${c}88"></span>P${p}</div>`;
-      }).join('');
     }
 
     // ── Responders ────────────────────────────────────────────────────────────
