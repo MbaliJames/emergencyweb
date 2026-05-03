@@ -94,11 +94,46 @@ def export_report():
             headers={"Content-Disposition": "attachment; filename=erca_report_" + month + ".csv"},
         )
 
-    # PDF — body powered by Claude
+    # PDF — body powered by Claude, rendered by ReportLab
+   # PDF — body powered by Claude, rendered by ReportLab
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    from reportlab.lib.units import cm
+    import io
+
     ai_text = generate_monthly_report(summary, hotspots, incidents)
-    body    = "ERCA Monthly Report " + month + "\n" + ("=" * 40) + "\n\n" + ai_text
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4,
+                            rightMargin=2*cm, leftMargin=2*cm,
+                            topMargin=2*cm, bottomMargin=2*cm)
+
+    styles = getSampleStyleSheet()
+    story = []
+
+    # Title
+    story.append(Paragraph(f"RapidGuard Monthly Report — {month}", styles["Title"]))
+    story.append(Spacer(1, 0.5*cm))
+
+    # Body — split on newlines to preserve section headers
+    for line in ai_text.split("\n"):
+        line = line.strip()
+        if not line:
+            story.append(Spacer(1, 0.3*cm))
+        elif line.isupper():
+            story.append(Paragraph(line, styles["Heading2"]))
+        else:
+            story.append(Paragraph(line, styles["BodyText"]))
+
+    doc.build(story)
+    pdf_bytes = buffer.getvalue()
+
     return Response(
-        body.encode("utf-8"),
+        pdf_bytes,
         mimetype="application/pdf",
-        headers={"Content-Disposition": "attachment; filename=erca_report_" + month + ".pdf"},
+        headers={"Content-Disposition": f"attachment; filename=erca_report_{month}.pdf"},
     )
+
+
+ 
